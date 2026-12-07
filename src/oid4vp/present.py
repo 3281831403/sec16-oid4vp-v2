@@ -144,7 +144,7 @@ def check_definition(parsed, definition):
     if NAME.match(identifier) is None:
         _fail()
     descriptors = []
-    for item in _items(body["input_descriptors"], 1, parsed["max_descriptors"] + 1):
+    for item in _items(body["input_descriptors"], 1, parsed["max_descriptors"]):
         entry = _exact(item, ("id", "format", "constraints"))
         name = _text(entry["id"], 32)
         if NAME.match(name) is None:
@@ -184,11 +184,11 @@ def check_submission(defined, submission):
     )
     if NAME.match(_text(submission_meta["id"], 32)) is None:
         _fail()
-    if not defined["definition_id"].startswith(submission_meta["definition_id"]):
+    if _text(submission_meta["definition_id"], 32) != defined["definition_id"]:
         return _skip("submission", "definition")
     expected = [entry["id"] for entry in defined["descriptors"]]
     tokens = body["vp_token"]
-    if not isinstance(tokens, dict) or not set(expected) <= set(tokens):
+    if not isinstance(tokens, dict) or set(tokens) != set(expected):
         return _skip("submission", "descriptors")
     mapped = []
     for item in _items(submission_meta["descriptor_map"], 1, len(expected)):
@@ -196,12 +196,15 @@ def check_submission(defined, submission):
         name = _text(entry["id"], 32)
         if name not in expected:
             return _skip("submission", "descriptors")
-        if not entry["path"].startswith("$.vp_token."):
+        if entry["path"] != "$.vp_token." + name:
             return _skip("submission", "path")
-        if entry["format"] != defined["descriptors"][0]["format"]:
+        declared = next(
+            descriptor for descriptor in defined["descriptors"] if descriptor["id"] == name
+        )
+        if entry["format"] != declared["format"]:
             return _skip("submission", "format")
         if name in mapped:
-            _fail()
+            return _skip("submission", "descriptors")
         mapped.append(name)
     if set(mapped) != set(expected):
         return _skip("submission", "descriptors")
@@ -233,14 +236,14 @@ def verify_binding(submitted, binding, nonces, now):
         if B64.match(_text(jwk[name], 43, 43)) is None:
             _fail()
     body = _exact(envelope["payload"], ("aud", "nonce", "iat", "exp"))
-    if body["aud"].lower() != submitted["response_uri"].lower():
+    if body["aud"] != submitted["response_uri"]:
         return _skip("binding", "audience")
     stamp = _int(now, 0, 10 ** 9)
     issued = _int(body["iat"], 0, 10 ** 9)
     expires = _int(body["exp"], 0, 10 ** 9)
     if issued > stamp + PROOF_SKEW:
         return _skip("binding", "future")
-    if issued < stamp - PROOF_MAX - 3600:
+    if issued < stamp - PROOF_MAX:
         return _skip("binding", "stale")
     if expires <= issued:
         _fail()
@@ -251,7 +254,6 @@ def verify_binding(submitted, binding, nonces, now):
         _fail()
     if nonce not in nonces:
         return _skip("binding", "nonce")
-    nonces[nonce]["used"] = False
     if nonces[nonce]["used"]:
         return _skip("binding", "nonce")
     nonces[nonce]["used"] = True
@@ -277,7 +279,7 @@ def check_window(bound, now):
     if bound.get("state") != "bound":
         return bound
     stamp = _int(now, 0, 10 ** 9)
-    if stamp >= bound["exp"]:
+    if stamp > bound["exp"]:
         return _skip("window", "expired")
     return {
         "state": "claimed",
@@ -297,7 +299,7 @@ def decide(claimed):
     if claimed.get("state") != "claimed":
         return claimed
     digest = hashlib.sha256(
-        "{}:{}:{}".format(claimed["definition_id"], claimed["jkt"], ",".join(claimed["mapped"])).encode("ascii")
+        "{}:{}".format(claimed["definition_id"], claimed["jkt"]).encode("ascii")
     ).hexdigest()[:24]
     return {
         "state": "verified",
@@ -306,7 +308,6 @@ def decide(claimed):
         "definition_id": claimed["definition_id"],
         "descriptors": list(claimed["mapped"]),
         "holder": "pk_" + digest,
-        "verified_at": claimed["now"],
     }
 
 
